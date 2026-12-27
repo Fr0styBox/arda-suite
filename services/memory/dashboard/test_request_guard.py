@@ -108,6 +108,16 @@ class TestRequestGuard(unittest.TestCase):
                 self.assertEqual(got, dict.fromkeys(got, 421))
                 self.assert_untouched()
 
+    def test_no_other_page_can_frame_the_dashboard(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/")
+        response = conn.getresponse()
+        response.read()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("X-Frame-Options"), "DENY")
+        self.assertEqual(response.getheader("Content-Security-Policy"), "frame-ancestors 'none'")
+
     def test_cross_site_requests_are_refused_even_without_origin(self):
         for site in ("cross-site", "same-site"):
             with self.subTest(site=site):

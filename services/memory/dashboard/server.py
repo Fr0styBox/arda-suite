@@ -1648,6 +1648,9 @@ class Handler(BaseHTTPRequestHandler):
         # The page is built from assets.py at request time; a cached copy would
         # keep showing an old panel after the module changes.
         self.send_header("Cache-Control", "no-store")
+        # No website may show the dashboard in a frame and have the visitor click in it.
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 

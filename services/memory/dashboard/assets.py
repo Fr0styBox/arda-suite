@@ -3172,6 +3172,7 @@ async function executeHarnessRun() {
   try {
     const res = await api('/api/harness/run', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ task, scope }),
     });
 

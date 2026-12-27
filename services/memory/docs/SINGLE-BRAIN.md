@@ -228,12 +228,13 @@ ssh -N -L 8899:localhost:8899 user@memory-host     # leave running
 open http://localhost:8899                     # on the worker
 ```
 
-> **The dashboard must NEVER be network-bound.** It has **no authentication of
-> any kind** — no token, no password, no check. It reads and writes memory,
-> architectures, skills and agent runs. Anything that can reach port 8899 owns
-> the brain. `dashboard/server.py` hard-codes `HOST = "localhost"` with no
-> environment override, and that is a feature. Do not put it behind Serve, do not
-> bind it to a tailnet address, do not "temporarily" expose it.
+> **The dashboard must NEVER be network-bound.** It has **no login of any kind** —
+> no token, no password. It checks the `Host` and `Origin` headers and answers
+> loopback clients only, so open it as `localhost` or `127.0.0.1` on its own port
+> (use the same port on both ends of the tunnel). Any local process can still read
+> and write memory, architectures, skills and agent runs. It binds `127.0.0.1` by
+> default. Do not put it behind Serve, do not bind it to a tailnet address, do not
+> "temporarily" expose it.
 
 The tunnel is the correct shape because it authenticates with SSH keys and
 terminates on loopback at both ends.

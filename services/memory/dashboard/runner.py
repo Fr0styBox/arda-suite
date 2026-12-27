@@ -613,7 +613,7 @@ print(urllib.request.urlopen(req).status)
 PY
 ```
 
-`curl -X PATCH … -d '<json>'` does the same thing, but some sessions run a
+`curl -X PATCH … -H 'Content-Type: application/json' -d '<json>'` does the same thing, but some sessions run a
 command guard that rewrites or refuses `curl`. **If a report does not go
 through, do not silently carry on** — try the other client, and if reporting is
 genuinely unavailable, say so explicitly in your closing summary along with the

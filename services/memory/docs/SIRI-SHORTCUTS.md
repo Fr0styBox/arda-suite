@@ -1,5 +1,7 @@
 # iOS & Siri Shortcuts — Raspberry Pi 5 Shared Brain Entegrasyonu
 
+> **Şu an desteklenmiyor:** dashboard yalnızca loopback istemcilerine yanıt verir. Aşağıdaki 1. ve 2. bölümdeki, Pi'nin ağ IP'sine giden kestirmeler çalışmaz. Desteklenen uzaktan erişim yolu, aynı yerel portla SSH tünelidir (bkz. 3. bölüm).
+
 Raspberry Pi 5'iniz evinizdeki yerel ağda (Wi-Fi) çalışırken, iPhone, iPad veya Apple Watch'unuz üzerinden Siri ile doğrudan Shared Brain'e soru sorabilir veya aklınıza gelen bir bilgiyi sesle kaydettirebilirsiniz.
 
 Bu özellik için herhangi bir ekstra uygulama yüklemenize gerek yoktur; iOS'un yerleşik **Kestirmeler (Shortcuts)** uygulaması kullanılır.
@@ -55,22 +57,25 @@ Aklınıza gelen bir fikri, hatayı veya kararı telefonunuzdan sesle anında me
 
 ## 3. Webhook / cURL ile Test Etme
 
-Terminalinizden veya herhangi bir otomasyondan (Home Assistant vb.) doğrudan test edebilirsiniz:
+Terminalinizden veya herhangi bir otomasyondan (Home Assistant vb.) doğrudan test edebilirsiniz. Komutları Pi'nin üzerinde ya da SSH tüneli açıkken çalıştırın (yerel port da 8899 olmalı):
 
 ```bash
+# Başka bir makineden: tüneli açık bırakın
+ssh -N -L 8899:localhost:8899 user@<RASPBERRY_PI_IP>
+
 # Soru sorma (JSON yanıt)
-curl -X POST http://<RASPBERRY_PI_IP>:8899/api/assistant/chat \
+curl -X POST http://localhost:8899/api/assistant/chat \
   -H "Content-Type: application/json" \
   -d '{"question": "Veritabanı kuralımız nedir?"}'
 
 # Soru sorma (Siri için sade düz metin)
-curl -X POST http://<RASPBERRY_PI_IP>:8899/api/assistant/chat \
+curl -X POST http://localhost:8899/api/assistant/chat \
   -H "Content-Type: application/json" \
   -H "Accept: text/plain" \
   -d '{"question": "Veritabanı kuralımız nedir?"}'
 
 # Hafıza ekleme
-curl -X POST http://<RASPBERRY_PI_IP>:8899/api/assistant/remember \
+curl -X POST http://localhost:8899/api/assistant/remember \
   -H "Content-Type: application/json" \
   -d '{"text": "Redis yerine yerel SQLite tercih edildi", "scope": "personal"}'
 ```

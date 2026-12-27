@@ -10,6 +10,7 @@ No Flask/FastAPI, no pip additions. Run with the mem0-local venv python:
 Serves a self-contained (offline) dashboard on http://localhost:8899
 """
 
+import ipaddress
 import os
 import json
 import re
@@ -23,7 +24,7 @@ import urllib.error
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, urlsplit, parse_qs
 from pathlib import Path
 
 # --- Local imports (assets + mem0 config) -----------------------------------
@@ -41,6 +42,8 @@ from memory_store import normalize_get_all_response, read_inventory  # noqa: E40
 # --- Configuration ----------------------------------------------------------
 PORT = int(os.environ.get("MEM0_DASHBOARD_PORT", 8899))
 HOST = os.environ.get("MEM0_DASHBOARD_HOST", "127.0.0.1")
+# Where this server's own agent runs report back; 0.0.0.0 is not an accepted Host.
+API_BASE = f"http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PORT}"
 USER_ID = os.environ.get("MEM0_OWNER", "default")
 SHARED_SCOPE = "personal"  # the global "shared brain" tier
 
@@ -1662,7 +1665,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": str(exc), "type": type(exc).__name__}, status=status)
 
     def _read_body(self, max_bytes=1_048_576):
-        length = int(self.headers.get("Content-Length", 0) or 0)
+        declared = (self.headers.get("Content-Length") or "0").strip()
+        if not (declared.isascii() and declared.isdecimal()):
+            raise ValueError("invalid Content-Length")  # read(-1) would skip the cap
+        length = int(declared)
         if not length:
             return {}
         if length > max_bytes:
@@ -1672,6 +1678,45 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except Exception:
             return {}
+
+    # -- request guard --
+    def _is_own_address(self, netloc):
+        """Is `netloc` (host:port) this server, reached over loopback?"""
+        try:
+            url = urlsplit("//" + netloc)
+            if url.netloc != netloc or "@" in netloc:
+                return False
+            local = url.hostname == "localhost" or ipaddress.ip_address(url.hostname or "").is_loopback
+            return local and url.port == self.server.server_port
+        except ValueError:
+            return False
+
+    def _request_allowed(self, path, mutating=False):
+        """There is no login, so only the dashboard's own page and local scripts get
+        through: a website must not drive it via the visitor's browser (DNS
+        rebinding / CSRF). Runs before the body is read or any work is done."""
+        # HTTP/0.9 carries no headers (and self.headers is a plain dict on 3.14).
+        hosts = [] if self.request_version == "HTTP/0.9" else self.headers.get_all("Host", [])
+        if (len(hosts) != 1 or not self._is_own_address(hosts[0])
+                or not ipaddress.ip_address(self.client_address[0]).is_loopback):
+            self._send_json({"error": "the dashboard is available to local clients only"}, status=421)
+            return False
+        # Browsers send Origin on every cross-site write; local scripts send none.
+        origins = self.headers.get_all("Origin", [])
+        if origins:
+            scheme, _, netloc = origins[0].partition("://")
+            if len(origins) > 1 or scheme != "http" or not self._is_own_address(netloc):
+                self._send_json({"error": "cross-origin request rejected"}, status=403)
+                return False
+        if ((mutating or path.startswith("/api/"))
+                and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
+            self._send_json({"error": "cross-site request rejected"}, status=403)
+            return False
+        # A form or no-preflight fetch cannot claim JSON. DELETE always preflights.
+        if mutating and self.command != "DELETE" and self.headers.get_content_type() != "application/json":
+            self._send_json({"error": "Content-Type must be application/json"}, status=415)
+            return False
+        return True
 
     # -- routing --
     def do_GET(self):
@@ -1683,6 +1728,8 @@ class Handler(BaseHTTPRequestHandler):
             v = q.get(name, [None])[0]
             return v if v else None
 
+        if not self._request_allowed(path):
+            return
         try:
             if path == "/" or path == "/index.html":
                 return self._send_html(PAGE_HTML)
@@ -1771,6 +1818,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if not self._request_allowed(parsed.path, mutating=True):
+            return
         try:
             if parsed.path == "/api/memory":
                 body = self._read_body()
@@ -1848,7 +1897,7 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/architecture/run":
                 body = self._read_body()
                 return self._send_json(
-                    runner.start_run(body.get("id"), api_base=f"http://{HOST}:{PORT}"),
+                    runner.start_run(body.get("id"), api_base=API_BASE),
                     status=202)
             if parsed.path == "/api/architecture/run/kill":
                 return self._send_json(runner.kill_run(self._read_body().get("id")))
@@ -1899,6 +1948,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         parsed = urlparse(self.path)
         q = parse_qs(parsed.query)
+        if not self._request_allowed(parsed.path, mutating=True):
+            return
         try:
             if parsed.path == "/api/memory":
                 mid = q.get("id", [None])[0]
@@ -1932,6 +1983,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         parsed = urlparse(self.path)
+        if not self._request_allowed(parsed.path, mutating=True):
+            return
         try:
             if parsed.path == "/api/memory":
                 body = self._read_body()
@@ -1957,6 +2010,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         parsed = urlparse(self.path)
+        if not self._request_allowed(parsed.path, mutating=True):
+            return
         try:
             # One atomic multi-phase move. The phase modal shifts more than one
             # phase at a time, and N sequential PATCHes would race.
@@ -1992,7 +2047,7 @@ def main():
     # Picks a chain back up once a quota clears. Daemon: it must never be the
     # reason the server will not shut down.
     try:
-        runner.start_resume_watcher(api_base=f"http://{HOST}:{PORT}")
+        runner.start_resume_watcher(api_base=API_BASE)
     except Exception as e:
         print(f"could not start the resume watcher: {e}", file=sys.stderr)
 
